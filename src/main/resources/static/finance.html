@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>企业财务数据分析平台（Vue版）</title>
+    <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; }
+        body { background: #f5f7fa; padding: 20px; font-family: "Microsoft YaHei", sans-serif; }
+        .container { max-width: 1400px; }
+        .card { border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: none; }
+        .chart { width: 100%; height: 380px; }
+        .table th { font-weight: 600; text-align: center; }
+        .table td { text-align: center; vertical-align: middle; }
+
+        /* 表格鼠标悬浮变色：100%生效！ */
+        .table tbody tr:hover {
+            background-color: #cfe2ff !important;
+            transition: background-color 0.2s ease !important;
+            cursor: pointer !important;
+        }
+    </style>
+</head>
+<body>
+<div id="app" class="container">
+    <h1 class="text-center text-primary fw-bold my-4">📊 企业财务智能分析平台</h1>
+
+    <!-- 功能栏 -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="w-25">
+            <select v-model="period" @change="handlePeriodChange" class="form-select form-select-lg">
+                <option value="2024Q1">2024Q1</option>
+                <option value="2024Q2">2024Q2</option>
+                <option value="2024Q3">2024Q3</option>
+                <option value="2024Q4">2024Q4</option>
+                <option value="2025Q1">2025Q1</option>
+            </select>
+        </div>
+        <button class="btn btn-primary btn-lg px-4" @click="exportExcel">
+            📥 导出Excel报告
+        </button>
+    </div>
+
+    <!-- 指标卡片 -->
+    <div class="row g-4 mb-5">
+        <div class="col-md-3">
+            <div class="card text-center p-4 border-primary">
+                <h5>毛利率</h5>
+                <h2 class="text-primary">{{ currentData.毛利率 || '--' }}%</h2>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-center p-4 border-success">
+                <h5>净利率</h5>
+                <h2 class="text-success">{{ currentData.净利率 || '--' }}%</h2>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-center p-4 border-warning">
+                <h5>资产负债率</h5>
+                <h2 class="text-warning">{{ currentData.资产负债率 || '--' }}%</h2>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-center p-4 border-info">
+                <h5>营收增长率</h5>
+                <h2 class="text-info">{{ currentData.营收增长率 || '--' }}%</h2>
+            </div>
+        </div>
+    </div>
+
+    <!-- 图表 -->
+    <div class="row g-4 mb-5">
+        <div class="col-md-6">
+            <div class="card p-4">
+                <h5 class="mb-3">营业收入趋势</h5>
+                <div id="revenueChart" class="chart"></div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card p-4">
+                <h5 class="mb-3">核心指标趋势</h5>
+                <div id="indicatorChart" class="chart"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 数据表格 -->
+    <div class="card p-4">
+        <h5 class="mb-3">财务数据总表</h5>
+        <div style="overflow: auto;">
+            <table class="table table-hover align-middle">
+                <thead class="table-dark">
+                <tr>
+                    <th>期间</th>
+                    <th>营业收入</th>
+                    <th>营业成本</th>
+                    <th>净利润</th>
+                    <th>总资产</th>
+                    <th>总负债</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr v-for="item in list" :key="item.period" :class="{ 'table-primary': item.period === period }">
+                    <td>{{ item.period }}</td>
+                    <td>{{ item.营业收入 ? item.营业收入.toFixed(2) : '--' }}</td>
+                    <td>{{ item.营业成本 ? item.营业成本.toFixed(2) : '--' }}</td>
+                    <td>{{ item.净利润 ? item.净利润.toFixed(2) : '--' }}</td>
+                    <td>{{ item.总资产 ? item.总资产.toFixed(2) : '--' }}</td>
+                    <td>{{ item.总负债 ? item.总负债.toFixed(2) : '--' }}</td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    const { createApp } = Vue
+
+    createApp({
+        data() {
+            return {
+                period: '2024Q1', // 默认显示第一季度
+                list: [],
+                chart1: null,
+                chart2: null
+            }
+        },
+        computed: {
+            currentData() {
+                return this.list.find(item => item.period === this.period) || {}
+            }
+        },
+        mounted() {
+            this.initCharts()
+            // 页面加载时立即请求数据
+            this.getData()
+        },
+        methods: {
+            // 🔥 核心修复：分离逻辑，确保数据加载
+            async getData() {
+                try {
+                    const res = await axios.get('/api/finance/indicators')
+                    // 关键：从 Result 封装中取出 data 数组
+                    this.list = res.data.data
+                    console.log("获取到的数据：", this.list) // 控制台打印看数据
+                    this.drawCharts() // 数据加载完立即画图表
+                } catch (e) {
+                    console.error("接口请求失败：", e)
+                    alert("数据加载失败，请检查后端接口或网络连接")
+                }
+            },
+
+            // 切换季度时触发
+            handlePeriodChange() {
+                this.getData()
+            },
+
+            initCharts() {
+                this.chart1 = echarts.init(document.getElementById('revenueChart'))
+                this.chart2 = echarts.init(document.getElementById('indicatorChart'))
+            },
+
+            drawCharts() {
+                if (this.list.length === 0) return
+
+                const periods = this.list.map(i => i.period)
+                const revenues = this.list.map(i => i.营业收入 || 0)
+                const gross = this.list.map(i => i.毛利率 || 0)
+                const net = this.list.map(i => i.净利率 || 0)
+
+                // 营收趋势
+                this.chart1.setOption({
+                    tooltip: { trigger: 'axis' },
+                    grid: { left: '10%', right: '10%', bottom: '15%' },
+                    xAxis: { type: 'category', data: periods },
+                    yAxis: { type: 'value', name: '金额' },
+                    series: [{
+                        name: '营业收入', type: 'line', smooth: true, data: revenues,
+                        itemStyle: { color: '#1677ff' }, lineStyle: { width: 3 }
+                    }]
+                })
+
+                // 指标趋势
+                this.chart2.setOption({
+                    tooltip: { trigger: 'axis' },
+                    legend: { data: ['毛利率', '净利率'], top: 0 },
+                    grid: { left: '10%', right: '10%', bottom: '15%' },
+                    xAxis: { type: 'category', data: periods },
+                    yAxis: { type: 'value', name: '百分比 (%)' },
+                    series: [
+                        { name: '毛利率', type: 'line', smooth: true, data: gross, itemStyle: { color: '#36CFC9' } },
+                        { name: '净利率', type: 'line', smooth: true, data: net, itemStyle: { color: '#722ED1' } }
+                    ]
+                })
+            },
+
+            exportExcel() {
+                window.location.href = `/api/finance/export/${this.period}`
+            }
+        }
+    }).mount('#app')
+</script>
+</body>
+</html>
